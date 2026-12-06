@@ -9,9 +9,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v4
@@ -47,3 +52,31 @@ jobs:
           total=$(go tool cover -func=coverage.out | tail -n 1 | grep -oE '[0-9]+\.[0-9]+%' | tr -d '%')
           echo "Total coverage: ${total}%"
           awk -v cov="$total" 'BEGIN { if (cov + 0 < 60) { print "Coverage below 60% threshold"; exit 1 } }'
+
+  # Runs only once tests pass, so no LLM quota is spent on a broken PR.
+  # Plain pull_request (not pull_request_target): PRs come from this repo's
+  # own branches, and fork PRs receive no secrets.
+  review:
+    name: OpenCodeReview
+    needs: test
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Pinned to the v1.14.7 commit: this action receives the LLM token and
+      # can write to the PR.
+      - uses: alibaba/open-code-review@c445fb4e377d7ece749468c0c80870deb60fe473 # v1.14.7
+        with:
+          llm_url: ${{ secrets.OCR_LLM_URL }}
+          llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
+          llm_model: ${{ vars.OCR_LLM_MODEL }}
+          llm_use_anthropic: ${{ vars.OCR_LLM_USE_ANTHROPIC }}
+          ocr_version: 1.14.7
+          review_task_timeout: '4'
+          llm_timeout: '120'
+          effort: low
+          max_tokens_budget: '400000'
+          stream_progress: 'true'
