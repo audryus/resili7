@@ -54,7 +54,13 @@ func discard[R any, A ResultAction[R]](action A, resp R) {
 //
 // A nil policy is treated as a single attempt with default backoff. Backoff
 // sleeps are deadline-aware: when RequestDeadline passes during the wait, no
-// further attempt is executed and ErrTimeout is returned.
+// further attempt is executed and ErrTimeout is returned. There is no backoff
+// after the last attempt.
+//
+// An attempt that fails after running past TryDeadline counts as a failed
+// attempt with ErrTimeout and goes through the normal retry decision; a late
+// success is still returned. TryDeadline bounds one attempt, RequestDeadline
+// the whole call.
 func ExecuteWithResult[R any, A ResultAction[R]](policy *RetryPolicy[R], action A) (resp R, err error) {
 	maxAttempts := 1
 	var backoffFn func(int) time.Duration
@@ -102,14 +108,8 @@ func ExecuteWithResult[R any, A ResultAction[R]](policy *RetryPolicy[R], action 
 		// Update cached time after a potentially slow network call.
 		now = time.Now().UnixNano()
 
-		// Enforce per-try timeout before starting the attempt.
-		if tryDeadline > 0 && now > tryDeadline {
-			discard(action, resp)
-			var zero R
-			return zero, ErrTimeout
-		}
-
 		// Success condition: No error and status code is successful (< 400).
+		// A late success is kept: discarding it could repeat a done operation.
 		if action.IsSuccess(resp, err) {
 			if budget != nil {
 				budget.RecordSuccess()
@@ -117,9 +117,26 @@ func ExecuteWithResult[R any, A ResultAction[R]](policy *RetryPolicy[R], action 
 			return resp, nil
 		}
 
+		// A failure past the per-try deadline is a timed-out attempt.
+		if tryDeadline > 0 && now > tryDeadline {
+			discard(action, resp)
+			var zero R
+			resp = zero
+			if err == nil {
+				err = ErrTimeout
+			} else if !errors.Is(err, ErrTimeout) {
+				err = errors.Join(ErrTimeout, err)
+			}
+		}
+
 		// Check if we should even attempt a retry based on the error/response.
 		if !shouldRetryFn(resp, err) {
 			return resp, err
+		}
+
+		// No attempt follows the last one: neither spend budget nor sleep.
+		if attempt == maxAttempts-1 {
+			break
 		}
 
 		// Verify the retry budget to prevent overloading the downstream service.

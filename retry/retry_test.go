@@ -182,3 +182,74 @@ func TestRetryBackoffClampedToDeadline(t *testing.T) {
 		t.Fatalf("backoff not clamped: took %v", elapsed)
 	}
 }
+
+// firstSlow sleeps on its first call only, then behaves like loopAction.
+type firstSlow struct {
+	loopAction
+	block time.Duration
+}
+
+func (a firstSlow) Execute() (int, error) {
+	if a.calls.Load() == 0 {
+		time.Sleep(a.block)
+	}
+	return a.loopAction.Execute()
+}
+
+// The last failed attempt returns at once: no backoff precedes giving up.
+func TestRetryDoesNotSleepAfterTheLastAttempt(t *testing.T) {
+	p := testPolicy()
+	p.MaxAttempts = 2
+	p.Backoff = func(_ int) time.Duration { return 200 * time.Millisecond }
+	start := time.Now()
+	_, err := retry.ExecuteWithResult(p, loopAction{now: time.Now().UnixNano(), failWith: errors.New("boom")})
+	if !errors.Is(err, retry.ErrRetry) {
+		t.Fatalf("expected ErrRetry, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 350*time.Millisecond {
+		t.Fatalf("took %v: slept after the last attempt", elapsed)
+	}
+}
+
+// Only retries that happen spend the budget: the last attempt has none.
+func TestRetryLastAttemptSpendsNoBudget(t *testing.T) {
+	b := retry.NewBudget(0.5)
+	for range 4 { // allows 2 retries
+		b.RecordSuccess()
+	}
+	p := testPolicy()
+	p.MaxAttempts = 2
+	p.Budget = b
+	_, _ = retry.ExecuteWithResult(p, loopAction{now: time.Now().UnixNano(), failWith: errors.New("boom")})
+	if !b.AllowRetry() {
+		t.Fatal("two attempts spent two retries from the budget, want one")
+	}
+}
+
+// A per-try deadline bounds one attempt: a timed-out attempt is retried.
+func TestRetryTimedOutAttemptIsRetried(t *testing.T) {
+	p := testPolicy()
+	p.TryDeadline = 20 * time.Millisecond
+	var calls atomic.Int64
+	a := firstSlow{loopAction: loopAction{now: time.Now().UnixNano(), calls: &calls, failWith: errors.New("boom")}, block: 50 * time.Millisecond}
+	p.ShouldRetry = func(_ int, err error) bool { return errors.Is(err, retry.ErrTimeout) }
+	_, err := retry.ExecuteWithResult(p, a)
+	// The predicate retries timeouts only: the slow first attempt is
+	// retried, the second fails fast with "boom" and ends the call.
+	if calls.Load() != 2 {
+		t.Fatalf("attempts = %d (err %v), want the timed-out attempt retried once", calls.Load(), err)
+	}
+}
+
+// A success that arrives after the per-try deadline is returned, not thrown
+// away: retrying a done operation could repeat it.
+func TestRetryLateSuccessIsKept(t *testing.T) {
+	p := testPolicy()
+	p.TryDeadline = 20 * time.Millisecond
+	var calls atomic.Int64
+	a := firstSlow{loopAction: loopAction{now: time.Now().UnixNano(), calls: &calls, succeed: true}, block: 50 * time.Millisecond}
+	v, err := retry.ExecuteWithResult(p, a)
+	if err != nil || v != 42 || calls.Load() != 1 {
+		t.Fatalf("got (%d, %v) after %d attempts, want the late success", v, err, calls.Load())
+	}
+}

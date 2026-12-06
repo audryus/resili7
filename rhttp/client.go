@@ -1,17 +1,54 @@
 package rhttp
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net/http"
+	"time"
 )
 
 var ErrClientCreation = errors.New("client creation failed: requires an http.Client or a custom Handler")
 
 // HttpHandler adapts a standard net/http client into the resilience Handler interface.
+// The request is cancelled at the earlier of RequestDeadline and TryDeadline,
+// so a slow attempt is cut off instead of only being judged after it returns.
+// The deadline also covers reading the body; closing the body releases it.
 func HttpHandler(c *http.Client) Handler {
 	return func(r Request) (*http.Response, error) {
-		return c.Do(r.Req)
+		dl := earliest(r.RequestDeadline, r.TryDeadline)
+		if dl == 0 {
+			return c.Do(r.Req)
+		}
+		ctx, cancel := context.WithDeadline(r.Req.Context(), time.Unix(0, dl))
+		resp, err := c.Do(r.Req.WithContext(ctx))
+		if err != nil {
+			cancel()
+			return resp, err
+		}
+		resp.Body = cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
+		return resp, nil
 	}
+}
+
+// earliest returns the earlier of two deadlines, 0 meaning none.
+func earliest(a, b int64) int64 {
+	if a == 0 || (b != 0 && b < a) {
+		return b
+	}
+	return a
+}
+
+// cancelOnClose releases a request's deadline context when its body is closed.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b cancelOnClose) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
 }
 
 // Pipeline defines the configuration for building a resilience chain.
