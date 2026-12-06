@@ -40,12 +40,19 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 }
 
 type action struct {
-	h   Handler
-	req Request
+	h          Handler
+	req        Request
+	tryTimeout int64 // Per-try timeout in nanoseconds; 0 leaves TryDeadline alone.
 }
 
+// Execute runs one attempt. With a per-try timeout, each attempt gets its own
+// TryDeadline, so the handler can bound it.
 func (a action) Execute() (resp *http.Response, err error) {
-	return a.h(a.req)
+	r := a.req
+	if a.tryTimeout > 0 {
+		r.TryDeadline = time.Now().UnixNano() + a.tryTimeout
+	}
+	return a.h(r)
 }
 
 func (a action) Now() int64 {

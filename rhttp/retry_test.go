@@ -182,3 +182,27 @@ func BenchmarkHttpRetry(b *testing.B) {
 		}
 	})
 }
+
+// TryDeadline cuts a hanging attempt off instead of waiting for it.
+func TestHttpRetryCancelsAnAttemptAtItsDeadline(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release)
+	policy := &retry.RetryPolicy[*http.Response]{
+		MaxAttempts: 2,
+		TryDeadline: 50 * time.Millisecond,
+		Backoff:     func(int) time.Duration { return 0 },
+	}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	start := time.Now()
+
+	_, err := rhttp.NewRetryMiddleware(policy)(rhttp.HttpHandler(srv.Client()))(rhttp.Request{Req: req, Now: start.UnixNano()})
+
+	if !errors.Is(err, retry.ErrTimeout) {
+		t.Fatalf("err = %v, want ErrTimeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("took %v: the attempts were not cancelled at their deadline", elapsed)
+	}
+}

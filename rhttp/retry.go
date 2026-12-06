@@ -10,11 +10,16 @@ import (
 // NewRetryMiddleware creates a middleware that implements sequential retries.
 // It uses a provided RetryPolicy to manage backoff, budgets, and per-try deadlines.
 func NewRetryMiddleware(policy *retry.RetryPolicy[*http.Response]) Middleware {
+	var tryTimeout int64
+	if policy != nil {
+		tryTimeout = int64(policy.TryDeadline)
+	}
 	return func(next Handler) Handler {
 		return func(req Request) (*http.Response, error) {
 			return retry.ExecuteWithResult(policy, action{
-				h:   next,
-				req: req,
+				h:          next,
+				req:        req,
+				tryTimeout: tryTimeout,
 			})
 		}
 	}
