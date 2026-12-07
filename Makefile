@@ -44,6 +44,14 @@ update:
 	@git checkout trunk
 	@git pull --ff-only origin trunk
 
+# Updates .lazyver.yaml from history and installs the lazyver git hooks.
+version:
+	@lazyver semver -o
+
+# Runs the same version check as CI on PRs.
+release-check:
+	@sh .github/scripts/check-version.sh
+
 # Creates a release tag from trunk.
 # Checks out trunk first, validates, tags and pushes.
 # Usage: make release VERSION=v1.0.0

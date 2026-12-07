@@ -53,12 +53,25 @@ jobs:
           echo "Total coverage: ${total}%"
           awk -v cov="$total" 'BEGIN { if (cov + 0 < 60) { print "Coverage below 60% threshold"; exit 1 } }'
 
-  # Runs only once tests pass, so no LLM quota is spent on a broken PR.
-  # Plain pull_request (not pull_request_target): PRs come from this repo's
-  # own branches, and fork PRs receive no secrets.
+  version:
+    name: Version is new
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sh .github/scripts/check-version.sh
+        env:
+          BASE_REF: ${{ github.base_ref }}
+
+  # Runs only once tests and version check pass, so no LLM quota is spent on a
+  # broken PR. Plain pull_request (not pull_request_target): PRs come from this
+  # repo's own branches, and fork PRs receive no secrets.
   review:
     name: OpenCodeReview
-    needs: test
+    needs: [test, version]
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -80,3 +93,56 @@ jobs:
           effort: low
           max_tokens_budget: '400000'
           stream_progress: 'true'
+
+  tag:
+    name: Tag release
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # push the tag
+      actions: write  # start the Release workflow on it
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: tag
+        name: Create tag from .lazyver.yaml
+        run: |
+          version=$(sed -n 's/^version: *//p' .lazyver.yaml | tr -d "\"' ")
+          if ! echo "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error file=.lazyver.yaml::invalid version '$version'"
+            exit 1
+          fi
+          echo "tag=$version" >> "$GITHUB_OUTPUT"
+
+          # The tag already on this commit is a re-run: nothing to do.
+          tagged=$(git ls-remote origin "refs/tags/$version^{}" | cut -f1)
+          if [ "$tagged" = "$GITHUB_SHA" ]; then
+            echo "Tag $version is already on this commit, nothing to release."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Otherwise the same checks as the PR's: the tag must not exist and
+          # the version must be higher than the latest tag, so a direct push
+          # to trunk can't release an old version.
+          sh .github/scripts/check-version.sh
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$version" -m "Release $version"
+          git push origin "refs/tags/$version"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+          echo "Tagged **$version**" >> "$GITHUB_STEP_SUMMARY"
+
+      # A tag pushed with GITHUB_TOKEN does not trigger `on: push: tags`, but
+      # GITHUB_TOKEN may dispatch a workflow: this runs Release on the tag ref,
+      # as its own run. (Tags pushed by hand trigger Release directly.)
+      - name: Start Release on the tag
+        if: steps.tag.outputs.created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+          echo "Release started on **$TAG**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml" >> "$GITHUB_STEP_SUMMARY"
