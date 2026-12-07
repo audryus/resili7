@@ -34,8 +34,9 @@ version=$(sed -n 's/^version: *//p' "$file" | tr -d "\"' ")
 echo "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "$file has an invalid version: '$version'."
 
 # Listed once, and a failure stops here: an empty list would skip both checks.
-tags=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##') ||
+raw_tags=$(git ls-remote --tags --refs origin 'v*') ||
 	fail "Could not list the tags on origin."
+tags=$(printf '%s\n' "$raw_tags" | sed 's#.*refs/tags/##')
 
 if echo "$tags" | grep -qxF "$version"; then
 	fail "Tag $version already exists. $hint"
@@ -47,6 +48,7 @@ if [ -n "$latest" ] && ! newer "$version" "$latest"; then
 fi
 
 if [ -n "${BASE_REF:-}" ]; then
+	echo "$BASE_REF" | grep -Eq '^[A-Za-z0-9._/-]+$' || fail "Invalid BASE_REF: '$BASE_REF'."
 	# A missing base branch would look like a base without .lazyver.yaml.
 	git rev-parse -q --verify "origin/$BASE_REF" >/dev/null || fail "origin/$BASE_REF was not fetched."
 	base=$(git show "origin/$BASE_REF:$file" 2>/dev/null | sed -n 's/^version: *//p' | tr -d "\"' " || true)
