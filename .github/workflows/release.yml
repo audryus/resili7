@@ -4,6 +4,11 @@ on:
   push:
     tags:
       - "v*.*.*"
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 env:
   VERSION: ${{ github.ref_name }}
@@ -25,6 +30,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # full history so the changelog covers all commits
+
+      - name: Verify tag matches .lazyver.yaml
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::Release must run on a tag, not on $GITHUB_REF_TYPE '$VERSION'. Pick the tag under 'Use workflow from'."
+            exit 1
+          fi
+          if ! echo "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'$VERSION' is not a vMAJOR.MINOR.PATCH tag"
+            exit 1
+          fi
+          file=$(sed -n 's/^version: *//p' .lazyver.yaml | tr -d "\"' ")
+          if [ "$file" != "$VERSION" ]; then
+            echo "::error file=.lazyver.yaml::tag is $VERSION but .lazyver.yaml says $file"
+            exit 1
+          fi
 
       - name: Set up Go
         uses: actions/setup-go@v5

@@ -60,7 +60,16 @@ jobs:
           # Suggested title: subject of the first commit on the branch
           FIRST_SUBJECT=$(git log --reverse --pretty=format:"%s" origin/trunk..HEAD | head -n 1)
           TITLE="Auto PR [${BRANCH}]: ${FIRST_SUBJECT}"
-          BODY=$(printf '## Auto-generated pipeline PR\n\n**Branch:** `%s` → `trunk`\n\n### Commits\n\n%s\n' "$BRANCH" "$LOG")
+
+          version=$(sed -n 's/^version: *//p' .lazyver.yaml | tr -d "\"' ")
+          trunk_version=$({ git show origin/trunk:.lazyver.yaml 2>/dev/null || true; } | sed -n 's/^version: *//p' | tr -d "\"' ")
+          if [ "$version" = "$trunk_version" ]; then
+            RELEASE_NOTE="⚠️ \`.lazyver.yaml\` is still **$version**, the same as trunk. Run \`make version\` and make a conventional commit, or the *Version is new* check fails."
+          else
+            RELEASE_NOTE="Merging releases **$version** (trunk is ${trunk_version:-none}): auto-tag and GitHub release."
+          fi
+
+          BODY=$(printf '## Auto-generated pipeline PR\n\n**Branch:** `%s` → `trunk`\n\n%s\n\n### Commits\n\n%s\n' "$BRANCH" "$RELEASE_NOTE" "$LOG")
 
           PR_NUMBER=$(gh pr list --head "$BRANCH" --base trunk --state open --json number --jq '.[0].number // empty')
 
