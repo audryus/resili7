@@ -64,8 +64,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-        with:
-          fetch-depth: 0
       - run: sh .github/scripts/check-version.sh
         env:
           BASE_REF: ${{ github.base_ref }}
