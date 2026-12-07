@@ -1,8 +1,8 @@
-version: v1.3.2
+version: v1.3.3
 major: 1
 minor: 3
-patch: 2
+patch: 3
 kind: semver
 lastHash: 14007240d318f1a50abf65e1fe760c567d163edb
-pendingCount: 3
-last: 2026-12-06T21:17:05.017254494-03:00
+pendingCount: 4
+last: 2026-12-06T21:33:46.048605522-03:00

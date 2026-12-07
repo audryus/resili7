@@ -21,6 +21,7 @@ fail() {
 
 # vsort sorts vMAJOR.MINOR.PATCH lines, lowest first (POSIX sort, unlike
 # GNU's sort -V, so release-check also works on macOS).
+# -k1.2 skips the single-character 'v' prefix, which the regex below enforces.
 vsort() {
 	sort -t. -k1.2,1n -k2,2n -k3,3n
 }
@@ -30,6 +31,7 @@ newer() {
 	[ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | vsort | tail -n 1)" = "$1" ]
 }
 
+[ -f "$file" ] || fail "$file not found. $hint"
 version=$(sed -n 's/^version: *//p' "$file" | tr -d "\"' ")
 echo "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "$file has an invalid version: '$version'."
 

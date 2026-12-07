@@ -102,6 +102,11 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # One tag job at a time, so two quick trunk pushes can't race on the
+    # ls-remote check and the tag push. Never cancelled: each run may release.
+    concurrency:
+      group: tag-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: write # push the tag
       actions: write  # start the Release workflow on it
